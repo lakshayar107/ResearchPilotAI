@@ -59,7 +59,7 @@ def build_services(settings: Settings, llm: LLMProvider | None = None, embedder:
     evidence = EvidenceService(db, settings.strong_threshold, settings.possible_threshold)
     documents = DocumentService(db, embedder, store, evidence, settings)
     retrieval = RetrievalService(db, embedder, store, settings.candidate_pool, settings.mmr_lambda)
-    rag = RAGService(retrieval, evidence, embedder, llm)
+    rag = RAGService(retrieval, evidence, embedder, llm, bibliography=documents.bibliography)
     overview = OverviewService(db, retrieval, evidence, rag, llm)
     return Services(
         settings=settings, db=db, embedder=embedder, store=store, llm=llm, evidence=evidence,

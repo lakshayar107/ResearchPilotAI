@@ -21,6 +21,7 @@ import numpy as np
 
 from app.models.database import Database
 from app.services import analysis_service
+from app.services.bibliographic_service import extract_bibliography
 from app.services.chunking_service import chunk_document
 from app.services.embedding_service import EmbeddingService
 from app.services.evidence_service import EvidenceService
@@ -62,8 +63,28 @@ class DocumentService:
                 if not self.store.load(doc["id"]):
                     log.warning("Vectors missing for %s; re-indexing", doc["id"])
                     self._queue(doc["id"])
+                elif "bibliography" not in doc["metadata"]:
+                    self.bibliography(doc["id"])  # papers indexed before bibliographic extraction existed
             elif doc["status"] not in TERMINAL:
                 self._queue(doc["id"])
+
+    def bibliography(self, doc_id: str) -> dict | None:
+        """Stored bibliographic record; computed from the PDF (no re-indexing) if missing."""
+        doc = self.db.get_document(doc_id)
+        if doc is None or doc["status"] != "ready":
+            return None
+        if "bibliography" in doc["metadata"]:
+            return doc["metadata"]["bibliography"]
+        try:
+            record = extract_bibliography(extract_pdf(doc["file_path"]))
+        except Exception as exc:  # unreadable file etc. - leave the paper usable
+            log.warning("Bibliographic extraction failed for %s: %s", doc_id, exc)
+            return None
+        self.db.update_document(
+            doc_id, metadata={**doc["metadata"], "bibliography": record},
+            authors=", ".join(record["authors"]) or doc["authors"],
+        )
+        return record
 
     # ------------------------------------------------------------------ upload
     def upload(self, filename: str, data: bytes, is_demo: bool = False) -> dict:
@@ -118,6 +139,9 @@ class DocumentService:
         try:
             self._stage(doc_id, "extracting")
             extracted = extract_pdf(doc["file_path"])
+            # Bibliographic metadata comes from the raw layout (before header removal) and is
+            # stored separately from the passages.
+            bibliography = extract_bibliography(extracted)
 
             self._stage(doc_id, "preprocessing")
             removed_blocks = remove_running_headers(extracted)
@@ -159,6 +183,7 @@ class DocumentService:
 
             metadata = {
                 "pdf_metadata": {k: v for k, v in extracted.metadata.items() if k in ("author", "subject", "keywords", "creationDate", "producer")},
+                "bibliography": bibliography,
                 "sections": result.sections,
                 "paragraph_count": result.paragraph_count,
                 "sentence_count": result.sentence_count,
@@ -180,7 +205,7 @@ class DocumentService:
                 title = f"[SYNTHETIC DEMO] {title}"
             self.db.update_document(
                 doc_id, status="ready", stage="ready", error=None, title=title,
-                authors=(extracted.metadata.get("author") or None), page_count=extracted.page_count,
+                authors=(", ".join(bibliography["authors"]) or None), page_count=extracted.page_count,
                 chunk_count=len(records), word_count=sum(word_count(r["text"]) for r in records),
                 metadata=metadata, overview=None,
             )

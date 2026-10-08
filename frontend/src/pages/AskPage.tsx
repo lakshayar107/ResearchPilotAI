@@ -1,9 +1,9 @@
-import { AlertTriangle, ArrowUp, BookmarkPlus, Check, ChevronRight, Clock, Cpu, FileSearch, FileText, Info, Library, Loader2, ScanSearch, Search, Sparkles, Upload } from 'lucide-react'
+import { AlertTriangle, ArrowUp, BookmarkPlus, Check, ChevronRight, Clock, Cpu, Eye, FileSearch, FileText, Info, Library, Loader2, ScanSearch, Search, Sparkles, Upload } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { EvidenceCard } from '../components/EvidenceCard'
 import { Button, Card, EmptyState, EvidenceBadge, Eyebrow, Skeleton } from '../components/ui'
 import { useApp, type AskEntry } from '../hooks/useApp'
-import type { QueryResponse } from '../types/api'
+import type { BibliographicItem, QueryResponse } from '../types/api'
 import { cx, formatMs, formatScore } from '../utils/format'
 
 const SUGGESTIONS = [
@@ -244,6 +244,11 @@ function AnswerView({ entry, response }: { entry: AskEntry; response: QueryRespo
   const evidenceSources = insufficient ? [] : response.sources.filter((s) => s.supporting || s.cited)
   const otherSources = response.sources.filter((s) => !evidenceSources.includes(s))
   const saveSources = (evidenceSources.length ? evidenceSources.filter((s) => s.cited || evidenceSources.length <= 2) : []).slice(0, 3)
+  const metadata = response.answer_mode === 'metadata'
+  const bib = response.bibliography ?? []
+  const noteSources = metadata
+    ? bib.filter((b) => b.page).map((b) => ({ document: b.document, document_id: b.document_id, page: b.page!, section: b.source_label, quote: b.evidence_text ?? b.value, chunk_id: b.chunk_id }))
+    : (saveSources.length ? saveSources : evidenceSources.slice(0, 1)).map((s) => ({ document: s.document, document_id: s.document_id, page: s.page, section: s.section, quote: s.quote, relevance_score: s.relevance_score, chunk_id: s.chunk_id }))
 
   return (
     <div className="grid animate-fade-in items-start gap-5 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
@@ -262,7 +267,16 @@ function AnswerView({ entry, response }: { entry: AskEntry; response: QueryRespo
               <Eyebrow>Answer</Eyebrow>
               <AnswerModeTag response={response} />
             </div>
-            {insufficient ? (
+            {metadata ? (
+              <ul className="space-y-2">
+                {bib.map((b) => (
+                  <li key={b.document_id} className="font-serif text-[16.5px] leading-relaxed text-slate-800">
+                    {bib.length > 1 && <span className="mr-1.5 font-sans text-[12px] font-semibold text-slate-500">{b.document}:</span>}
+                    {b.answer}
+                  </li>
+                ))}
+              </ul>
+            ) : insufficient ? (
               <InsufficientAnswer response={response} />
             ) : response.answer_mode === 'extractive' && response.extractive_sentences?.length ? (
               <ul className="space-y-2.5">
@@ -299,7 +313,7 @@ function AnswerView({ entry, response }: { entry: AskEntry; response: QueryRespo
                       question: entry.question,
                       answer: response.answer,
                       evidence_status: response.evidence_status,
-                      sources: (saveSources.length ? saveSources : evidenceSources.slice(0, 1)).map((s) => ({ document: s.document, document_id: s.document_id, page: s.page, section: s.section, quote: s.quote, relevance_score: s.relevance_score, chunk_id: s.chunk_id })),
+                      sources: noteSources,
                     })
                   }
                 >
@@ -313,6 +327,9 @@ function AnswerView({ entry, response }: { entry: AskEntry; response: QueryRespo
       </div>
 
       {/* Right: evidence */}
+      {metadata ? (
+        <MetadataSources items={bib} />
+      ) : (
       <div>
         <div className="mb-2.5 flex items-end justify-between">
           <div>
@@ -343,6 +360,55 @@ function AnswerView({ entry, response }: { entry: AskEntry; response: QueryRespo
           )}
         </div>
       </div>
+      )}
+    </div>
+  )
+}
+
+/** Evidence for answers taken from bibliographic metadata: where each value came from. */
+function MetadataSources({ items }: { items: BibliographicItem[] }) {
+  const { openSource } = useApp()
+  return (
+    <div>
+      <div className="mb-2.5">
+        <h3 className="font-serif text-lg font-semibold text-ink-950">Source</h3>
+        <p className="text-[12px] text-slate-500">Bibliographic metadata extracted from the paper when it was indexed</p>
+      </div>
+      <div className="space-y-3">
+        {items.map((b) => (
+          <article key={b.document_id} className="rounded-xl border border-slate-200 bg-white shadow-card">
+            <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-2.5">
+              <FileText className="size-3.5 shrink-0 text-slate-400" />
+              <span className="min-w-0 truncate text-[13px] font-medium text-slate-800" title={b.document}>
+                {b.document}
+              </span>
+              {b.page != null && <span className="ml-auto shrink-0 rounded-md bg-ink-800 px-2 py-0.5 text-[12px] font-semibold text-white">Page {b.page}</span>}
+            </div>
+            <dl className="grid grid-cols-[90px_1fr] gap-x-3 gap-y-1.5 px-4 py-3 text-[13px]">
+              <dt className="text-slate-500">Source</dt>
+              <dd className="font-medium text-slate-800">{b.source === 'front_matter' ? 'Front matter' : b.source === 'pdf_metadata' ? 'Paper metadata (PDF)' : b.source_label}</dd>
+              <dt className="text-slate-500">Page</dt>
+              <dd className="font-medium text-slate-800">{b.page != null ? `p.${b.page}` : 'Not tied to a page (PDF document metadata)'}</dd>
+            </dl>
+            {b.evidence_text && (
+              <blockquote className="mx-4 mb-3 border-l-2 border-amber-300 pl-3 font-serif text-[14px] leading-relaxed text-slate-800">“{b.evidence_text}”</blockquote>
+            )}
+            {b.page != null && (
+              <div className="border-t border-slate-100 px-3 py-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<Eye className="size-3.5" />}
+                  onClick={() => openSource({ documentId: b.document_id, documentName: b.document, page: b.page!, chunkId: b.chunk_id ?? undefined, text: b.evidence_text ?? undefined, section: 'Front matter' })}
+                >
+                  View Source
+                </Button>
+              </div>
+            )}
+          </article>
+        ))}
+      </div>
+      <p className="mt-2 text-[11.5px] text-slate-400">Bibliographic questions are answered from structured metadata, not from semantic retrieval scores.</p>
     </div>
   )
 }
@@ -358,7 +424,7 @@ function StatusBanner({ response }: { response: QueryResponse }) {
     <div className={cx('border-y px-6 py-3.5', styles)}>
       <div className="flex flex-wrap items-center gap-3">
         <EvidenceBadge status={response.evidence_status} label={e.label} />
-        {e.missing_terms.length > 0 && response.evidence_status === 'insufficient' ? (
+        {response.answer_mode === 'metadata' || e.top_relevance == null || response.pipeline.route === 'bibliographic_metadata' ? null : e.missing_terms.length > 0 && response.evidence_status === 'insufficient' ? (
           <span className="text-[12px] text-slate-600">
             Lexical grounding check failed — {e.missing_terms.map((t) => `“${t}”`).join(', ')} not found in the paper
           </span>
@@ -386,8 +452,10 @@ function InsufficientAnswer({ response }: { response: QueryResponse }) {
       <div className="mt-3 rounded-lg bg-slate-50 px-3 py-2.5">
         <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Why?</div>
         <p className="mt-0.5 text-[13px] text-slate-700">
-          {response.evidence.missing_terms.length
-            ? `The key term${response.evidence.missing_terms.length > 1 ? 's' : ''} ${response.evidence.missing_terms.map((t) => `“${t}”`).join(', ')} never appear${response.evidence.missing_terms.length > 1 ? '' : 's'} in the selected paper(s).`
+          {response.pipeline.route === 'bibliographic_metadata'
+            ? response.evidence.explanation
+            : response.evidence.missing_terms.length
+            ?`The key term${response.evidence.missing_terms.length > 1 ? 's' : ''} ${response.evidence.missing_terms.map((t) => `“${t}”`).join(', ')} never appear${response.evidence.missing_terms.length > 1 ? '' : 's'} in the selected paper(s).`
             : 'No sufficiently relevant passage was retrieved.'}{' '}
           ResearchPilot does not generate an answer without supporting evidence.
         </p>
@@ -401,6 +469,7 @@ function AnswerModeTag({ response }: { response: QueryResponse }) {
     llm: { label: `Generated from evidence · ${response.pipeline.llm.model ?? 'LLM'}`, icon: <Sparkles className="size-3" />, cls: 'bg-ink-50 text-ink-700' },
     extractive: { label: 'Extractive · quoted verbatim', icon: <FileText className="size-3" />, cls: 'bg-amber-50 text-amber-800' },
     insufficient: { label: 'No answer generated', icon: <AlertTriangle className="size-3" />, cls: 'bg-weak-50 text-weak-700' },
+    metadata: { label: 'From bibliographic metadata', icon: <Library className="size-3" />, cls: 'bg-strong-50 text-strong-700' },
   }
   const m = map[response.answer_mode]
   if (!m) return null
@@ -409,6 +478,33 @@ function AnswerModeTag({ response }: { response: QueryResponse }) {
 
 function PipelineTrace({ response }: { response: QueryResponse }) {
   const t = response.pipeline.timings_ms
+  if (response.pipeline.route === 'bibliographic_metadata') {
+    const found = response.answer_mode === 'metadata'
+    const bibSteps = [
+      { label: 'Intent', value: `bibliographic (${response.pipeline.intent})` },
+      { label: 'Metadata lookup', value: found ? 'found' : 'not available' },
+      { label: found ? 'Answer from metadata' : 'Withhold answer', value: formatMs(t.total) },
+    ]
+    return (
+      <div className="border-t border-slate-100 bg-slate-50/70 px-6 py-3">
+        <div className="mb-1.5 flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-[0.1em] text-slate-400">
+          <span>Bibliographic route trace</span>
+          <span className="font-mono normal-case tracking-normal">{formatMs(t.total)} total</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-y-1">
+          {bibSteps.map((s, i) => (
+            <Fragment key={s.label}>
+              <span className="text-[11.5px] text-slate-500">
+                {s.label} <span className="font-mono font-medium text-slate-700">{s.value}</span>
+              </span>
+              {i < bibSteps.length - 1 && <ChevronRight className="mx-1.5 size-3 text-slate-300" />}
+            </Fragment>
+          ))}
+        </div>
+        <div className="mt-1 text-[11px] text-slate-500">Question recognised as bibliographic — answered from metadata extracted at ingestion instead of semantic retrieval.</div>
+      </div>
+    )
+  }
   const steps = [
     { label: 'Embed query', value: formatMs(t.embed_query) },
     { label: 'Vector search', value: `${response.pipeline.passages_searched} passages` },

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { Button, Card, EmptyState, EvidenceBadge, Eyebrow, PageChip, Skeleton } from '../components/ui'
 import { useApp } from '../hooks/useApp'
 import { api } from '../services/api'
-import type { DirectionsResponse, Overview, OverviewFacet, PaperDocument } from '../types/api'
+import type { Bibliography, DirectionsResponse, Overview, OverviewFacet, PaperDocument } from '../types/api'
 import { cx, formatDate, formatMs, SECTION_CATEGORY_LABEL } from '../utils/format'
 
 const FACET_ICON: Record<string, typeof Target> = {
@@ -72,6 +72,7 @@ function PaperOverview({ doc }: { doc: PaperDocument }) {
   useEffect(() => load(), [doc.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const meta = doc.metadata
+  const bib = meta.bibliography
   const llmAvailable = health?.llm.state !== 'fallback'
 
   return (
@@ -84,7 +85,7 @@ function PaperOverview({ doc }: { doc: PaperDocument }) {
           </Eyebrow>
           <h1 className="font-serif text-[27px] font-semibold leading-tight tracking-tight text-ink-950">{doc.title}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-slate-500">
-            {doc.authors && <span>{doc.authors}</span>}
+            {bib?.authors.length ? <span>{bib.authors.length > 3 ? `${bib.authors.slice(0, 3).join(', ')}, et al.` : bib.authors.join(', ')}</span> : null}
             <span>{doc.page_count} pages</span>
             <span>{doc.chunk_count} indexed passages</span>
             <span>{doc.word_count.toLocaleString()} words</span>
@@ -147,6 +148,7 @@ function PaperOverview({ doc }: { doc: PaperDocument }) {
 
         {/* Metadata column */}
         <div className="space-y-3">
+          {bib && <BibliographyCard bib={bib} doc={doc} />}
           <Card className="p-4">
             <Eyebrow className="mb-3">Paper metadata</Eyebrow>
             <dl className="grid grid-cols-2 gap-x-3 gap-y-2.5 text-[12.5px]">
@@ -203,6 +205,61 @@ function PaperOverview({ doc }: { doc: PaperDocument }) {
         </div>
       </div>
     </div>
+  )
+}
+
+const SOURCE_NOTE: Record<string, string> = { front_matter: 'front matter', pdf_metadata: 'PDF metadata' }
+
+/** Title / authors / publication / venue extracted at ingestion. Only known fields are shown. */
+function BibliographyCard({ bib, doc }: { bib: Bibliography; doc: PaperDocument }) {
+  const { openSource } = useApp()
+  const page = (ev: { page: number } | null) =>
+    ev ? <PageChip page={ev.page} onClick={() => openSource({ documentId: doc.id, documentName: doc.title, page: ev.page })} /> : null
+  const note = (source: string | null, ev: { page: number } | null) =>
+    source ? (
+      <span className="ml-1 inline-flex items-center gap-1 text-[10.5px] text-slate-400">
+        {SOURCE_NOTE[source] ?? source} {page(ev)}
+      </span>
+    ) : null
+  const published = bib.publication_date ?? (bib.publication_year ? String(bib.publication_year) : null)
+  return (
+    <Card className="p-4">
+      <Eyebrow className="mb-1">Bibliographic information</Eyebrow>
+      <p className="mb-3 text-[11px] text-slate-400">Extracted from the PDF metadata and front matter — not generated</p>
+      <dl className="space-y-2.5 text-[12.5px]">
+        {bib.title && (
+          <div>
+            <dt className="text-[10.5px] uppercase tracking-wide text-slate-400">Title</dt>
+            <dd className="font-medium text-slate-800">{bib.title}</dd>
+          </div>
+        )}
+        {bib.authors.length > 0 && (
+          <div>
+            <dt className="text-[10.5px] uppercase tracking-wide text-slate-400">Author{bib.authors.length > 1 ? 's' : ''}</dt>
+            <dd className="font-medium text-slate-800">
+              {bib.authors.join(', ')}
+              {note(bib.authors_source, bib.authors_evidence)}
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt className="text-[10.5px] uppercase tracking-wide text-slate-400">Published</dt>
+          <dd className={published ? 'font-medium text-slate-800' : 'text-slate-500'}>
+            {published ?? 'Not available'}
+            {published && note(bib.publication_source, bib.publication_evidence)}
+          </dd>
+        </div>
+        {bib.venue && (
+          <div>
+            <dt className="text-[10.5px] uppercase tracking-wide text-slate-400">Venue</dt>
+            <dd className="font-medium text-slate-800">
+              {bib.venue}
+              {note('front_matter', bib.venue_evidence)}
+            </dd>
+          </div>
+        )}
+      </dl>
+    </Card>
   )
 }
 

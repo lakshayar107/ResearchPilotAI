@@ -141,7 +141,7 @@ export function EvaluationPage() {
                           <div>
                             <p className="line-clamp-3 font-serif text-[13px] text-slate-700">“{r.retrieved[0].quote}”</p>
                             <div className="mt-1 text-[11px] text-slate-400">
-                              {r.retrieved[0].document} · relevance {r.retrieved[0].relevance_score.toFixed(2)}
+                              {r.retrieved[0].document} · {r.retrieved[0].relevance_score == null ? (r.retrieved[0].source ?? "document metadata") : `relevance ${r.retrieved[0].relevance_score.toFixed(2)}`}
                             </div>
                           </div>
                         ) : (

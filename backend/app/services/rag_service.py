@@ -19,12 +19,20 @@ import json
 import logging
 import re
 import time
+from typing import Callable
 
 import numpy as np
 
 from app.providers.llm_base import LLMError, LLMProvider
 from app.services.embedding_service import EmbeddingService
 from app.services.evidence_service import EvidenceAssessment, EvidenceService
+from app.services.bibliographic_service import (
+    SOURCE_LABELS,
+    UNAVAILABLE as _UNAVAILABLE,
+    UNAVAILABLE_ANSWER as _UNAVAILABLE_ANSWER,
+    bibliographic_item as _bibliographic_item,
+    detect_bibliographic_intent,
+)
 from app.services.query_analysis import Facet, salient_terms, stem
 from app.services.rhetorical_service import RhetoricalRoleScorer, passage_sentences
 from app.services.retrieval_service import RetrievalResult, RetrievalService, RetrievedPassage
@@ -96,12 +104,16 @@ def parse_llm_json(text: str, n_passages: int) -> dict:
 
 
 class RAGService:
-    def __init__(self, retrieval: RetrievalService, evidence: EvidenceService, embedder: EmbeddingService, llm: LLMProvider):
+    def __init__(
+        self, retrieval: RetrievalService, evidence: EvidenceService, embedder: EmbeddingService, llm: LLMProvider,
+        bibliography: Callable[[str], dict | None] | None = None,
+    ):
         self.retrieval = retrieval
         self.evidence = evidence
         self.embedder = embedder
         self.llm = llm
         self.roles = RhetoricalRoleScorer(embedder)
+        self.bibliography = bibliography  # doc_id -> stored bibliographic record
 
     # ------------------------------------------------------------------ extractive answering
     def extractive_sentences(
@@ -150,6 +162,132 @@ class RAGService:
 
     # ------------------------------------------------------------------ main entry point
     def answer(self, question: str, document_ids: list[str], top_k: int = 5) -> dict:
+        """Bibliographic questions use stored document metadata first; everything else uses retrieval."""
+        intent = detect_bibliographic_intent(question) if self.bibliography else None
+        if intent:
+            return self._answer_bibliographic(question, intent, document_ids, top_k)
+        return self._answer_retrieval(question, document_ids, top_k)
+
+    # ------------------------------------------------------------------ bibliographic route
+    def _answer_bibliographic(self, question: str, intent: str, document_ids: list[str], top_k: int) -> dict:
+        started = time.perf_counter()
+        items: list[dict] = []
+        missing: list[str] = []
+        for doc_id in document_ids:
+            doc = self.retrieval.db.get_document(doc_id)
+            name = (doc or {}).get("title") or (doc or {}).get("filename") or doc_id
+            record = self.bibliography(doc_id) if doc else None
+            item = _bibliographic_item(intent, record) if record else None
+            if item is None:
+                missing.append(name)
+                continue
+            item.update(document_id=doc_id, document=name)
+            item["chunk_id"] = self._front_matter_chunk(doc_id, item) if item["page"] else None
+            items.append(item)
+        lookup_ms = round((time.perf_counter() - started) * 1000, 1)
+
+        if not items:
+            if intent in ("authors", "title"):
+                # Nothing structured: fall back to the ordinary evidence-first retrieval pipeline.
+                response = self._answer_retrieval(question, document_ids, top_k)
+                response["notice"] = (
+                    f"No {'author names' if intent == 'authors' else 'title'} could be identified in the PDF metadata "
+                    "or front matter, so ordinary passage retrieval was used. " + (response["notice"] or "")
+                ).strip()
+                response["pipeline"]["route"] = "bibliographic_fallback"
+                return response
+            return self._bibliographic_unavailable(question, intent, document_ids, top_k, started)
+
+        multi = len(document_ids) > 1
+        lines = [(f"{it['document']}: " if multi else "") + it["answer"] for it in items]
+        lines += [f"{name}: {_UNAVAILABLE[intent]}" for name in missing]
+        sources_used = sorted({SOURCE_LABELS.get(it["source"], it["source"]) for it in items})
+        explanation = (
+            f"Answered from bibliographic metadata extracted at ingestion ({', '.join(sources_used).lower()}), "
+            "not from semantic retrieval scores."
+        )
+        if missing:
+            explanation += f" Not available for: {', '.join(missing)}."
+        return {
+            "question": question,
+            "answer": " ".join(lines) if multi else lines[0],
+            "answer_mode": "metadata",
+            "notice": None,
+            "evidence_status": "strong",
+            "evidence": {
+                "status": "strong", "label": "Bibliographic Metadata", "explanation": explanation,
+                "top_relevance": None, "supporting_count": len(items), "missing_terms": [],
+                "thresholds": {"strong": self.evidence.strong, "possible": self.evidence.possible},
+            },
+            "sources": [],
+            "bibliography": items,
+            "pipeline": {
+                "route": "bibliographic_metadata", "intent": intent, "facets": [], "passages_searched": 0,
+                "documents_searched": len(document_ids), "top_k": top_k,
+                "timings_ms": {"metadata_lookup": lookup_ms, "total": lookup_ms}, "llm": self.llm.status(),
+            },
+        }
+
+    def _bibliographic_unavailable(self, question: str, intent: str, document_ids: list[str], top_k: int, started: float) -> dict:
+        """Publication date / venue are never inferred from arbitrary passages (a year in the text is not
+        a publication year), so the closest passages are shown only for transparency."""
+        result = self.retrieval.retrieve(question, document_ids, top_k=top_k)
+        explanation = (
+            "No explicit publication statement (a “Published …” line, a venue line that states a year, or a "
+            "copyright notice) was found on the first page. PDF file creation/modification dates are not "
+            "publication dates, and years mentioned elsewhere in the text are not assumed to be the publication year."
+        ) if intent == "publication" else (
+            "No venue line that states a year (e.g. “Conference on … 2017”) was found on the first page."
+        )
+        response = {
+            "question": question,
+            "answer": _UNAVAILABLE_ANSWER[intent],
+            "answer_mode": "insufficient",
+            "notice": None,
+            "evidence_status": "insufficient",
+            "evidence": {
+                "status": "insufficient", "label": "Insufficient Evidence", "explanation": explanation,
+                "top_relevance": result.top_relevance, "supporting_count": 0, "missing_terms": [],
+                "thresholds": {"strong": self.evidence.strong, "possible": self.evidence.possible},
+            },
+            "sources": self._sources(result.passages, set(), supporting=False),
+            "pipeline": {
+                "route": "bibliographic_metadata", "intent": intent, "facets": [],
+                "passages_searched": result.passages_searched, "documents_searched": len(document_ids), "top_k": top_k,
+                "timings_ms": {**result.timings_ms, "total": round((time.perf_counter() - started) * 1000, 1)},
+                "llm": self.llm.status(),
+            },
+        }
+        return response
+
+    def _front_matter_chunk(self, doc_id: str, item: dict) -> str | None:
+        """The page-1 passage that contains the front-matter evidence (for highlighting in the source viewer)."""
+        probes = item["values"] if item["field"] == "authors" else [(item["evidence_text"] or "")[:40]]
+        probes = [" ".join(p.split()).lower() for p in probes if p and p.strip()]
+        chunks = [c for c in self.retrieval.db.get_chunks(doc_id) if c["page_number"] == item["page"]]
+        for probe in probes:  # very short blocks (e.g. a lone name line) may not be part of any passage
+            for chunk in chunks:
+                if probe in " ".join(chunk["text"].split()).lower():
+                    return chunk["chunk_id"]
+        return None
+
+    def _sources(self, passages: list[RetrievedPassage], cited: set[int], supporting: bool | None = None) -> list[dict]:
+        sources = []
+        for i, p in enumerate(passages, start=1):
+            d = p.to_dict()
+            sources.append({
+                "index": i,
+                "document": p.document_name,
+                "page": d["page_number"],
+                "quote": d["text"],
+                "cited": i in cited,
+                "supporting": (p.relevance >= self.evidence.possible) if supporting is None else supporting,
+                **d,
+            })
+        return sources
+
+    # ------------------------------------------------------------------ retrieval route
+    def _answer_retrieval(self, question: str, document_ids: list[str], top_k: int = 5) -> dict:
         started = time.perf_counter()
         result = self.retrieval.retrieve(question, document_ids, top_k=top_k)
         assessment = self.evidence.assess(result)
@@ -216,16 +354,7 @@ class RAGService:
                 response["notice"] = response["notice"] or FALLBACK_NOTICE
                 response["pipeline"]["timings_ms"]["extract"] = round((time.perf_counter() - t) * 1000, 1)
 
-        for i, p in enumerate(passages, start=1):
-            d = p.to_dict()
-            response["sources"].append({
-                "index": i,
-                "document": p.document_name,
-                "page": d["page_number"],
-                "quote": d["text"],
-                "cited": i in cited,
-                "supporting": p.relevance >= self.evidence.possible and response["evidence_status"] != "insufficient",
-                **d,
-            })
+        response["sources"] = self._sources(passages, cited, supporting=False if response["evidence_status"] == "insufficient" else None)
+        response["pipeline"]["route"] = "semantic_retrieval"
         response["pipeline"]["timings_ms"]["total"] = round((time.perf_counter() - started) * 1000, 1)
         return response

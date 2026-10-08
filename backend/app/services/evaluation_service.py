@@ -52,6 +52,12 @@ class EvaluationService:
             {"page": s["page"], "document": s["document"], "quote": s["quote"][:400], "relevance_score": s["relevance_score"], "cited": s["cited"]}
             for s in response["sources"]
         ]
+        if not retrieved:  # bibliographic-metadata answers carry their evidence separately (no retrieval score)
+            retrieved = [
+                {"page": b["page"], "document": b["document"], "quote": (b["evidence_text"] or b["value"])[:400],
+                 "relevance_score": None, "cited": True, "source": b["source_label"]}
+                for b in response.get("bibliography", [])
+            ]
         self.db.update_eval(rec_id, system_answer=response["answer"], evidence_status=response["evidence_status"], retrieved=retrieved, run_at=utc_now())
         return self._decorate(self.db.get_eval(rec_id))
 

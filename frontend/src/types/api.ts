@@ -36,6 +36,39 @@ export interface DocumentMetadata {
   processing_ms?: Record<string, number>
   removed_header_blocks?: number
   pdf_metadata?: Record<string, string>
+  bibliography?: Bibliography
+}
+
+export type BibliographicSource = 'pdf_metadata' | 'front_matter'
+
+/** Bibliographic record extracted at ingestion. Unknown fields are null / empty. */
+export interface Bibliography {
+  title: string | null
+  title_source: BibliographicSource | null
+  authors: string[]
+  authors_source: BibliographicSource | null
+  authors_evidence: { page: number; text: string } | null
+  publication_date: string | null
+  publication_year: number | null
+  publication_source: BibliographicSource | null
+  publication_evidence: { page: number; text: string } | null
+  venue: string | null
+  venue_evidence: { page: number; text: string } | null
+}
+
+/** One paper's answer to a bibliographic question (authors / publication / venue / title). */
+export interface BibliographicItem {
+  document_id: string
+  document: string
+  field: 'authors' | 'publication' | 'venue' | 'title'
+  value: string
+  values: string[]
+  answer: string
+  source: BibliographicSource | null
+  source_label: string | null
+  page: number | null
+  evidence_text: string | null
+  chunk_id: string | null
 }
 
 export interface PaperDocument {
@@ -81,7 +114,7 @@ export interface EvidenceAssessment {
   status: EvidenceStatus
   label: string
   explanation: string
-  top_relevance: number
+  top_relevance: number | null
   supporting_count: number
   missing_terms: string[]
   thresholds: { strong: number; possible: number }
@@ -97,13 +130,16 @@ export interface LLMStatus {
 export interface QueryResponse {
   question: string
   answer: string
-  answer_mode: 'llm' | 'extractive' | 'insufficient' | 'none'
+  answer_mode: 'llm' | 'extractive' | 'insufficient' | 'metadata' | 'none'
   notice: string | null
   evidence_status: EvidenceStatus
   evidence: EvidenceAssessment
   sources: Source[]
+  bibliography?: BibliographicItem[]
   extractive_sentences?: { sentence: string; passage_index: number; score: number }[]
   pipeline: {
+    route?: 'semantic_retrieval' | 'bibliographic_metadata' | 'bibliographic_fallback'
+    intent?: string
     facets: string[]
     passages_searched: number
     documents_searched: number
@@ -208,7 +244,7 @@ export interface EvalRecord {
   expects_answer: boolean
   system_answer: string | null
   evidence_status: EvidenceStatus | null
-  retrieved: { page: number; document: string; quote: string; relevance_score: number; cited: boolean }[]
+  retrieved: { page: number | null; document: string; quote: string; relevance_score: number | null; cited: boolean; source?: string }[]
   retrieved_page: number | null
   answer_correct: boolean | null
   evidence_correct: boolean | null
