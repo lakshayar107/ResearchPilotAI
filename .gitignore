@@ -1,0 +1,54 @@
+# ---------------------------------------------------------------------------
+# Secrets — never commit real API keys. Commit only .env.example.
+# ---------------------------------------------------------------------------
+.env
+.env.*
+*.env
+!.env.example
+
+# ---------------------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+
+# ---------------------------------------------------------------------------
+# Node / frontend build output
+# ---------------------------------------------------------------------------
+node_modules/
+dist/
+*.log
+
+# ---------------------------------------------------------------------------
+# Runtime data generated locally by the app (never commit):
+#   uploads/  your uploaded PDFs        indexes/  embedding vectors (.npz)
+#   models/   downloaded NLP models     demo/     synthetic demo PDFs (regenerated on demand)
+#   *.db      SQLite database (library, notebook, evaluation records)
+# ---------------------------------------------------------------------------
+data/uploads/*
+data/indexes/*
+data/models/*
+data/demo/
+data/*.db
+data/*.db-*
+!data/uploads/.gitkeep
+!data/indexes/.gitkeep
+
+# ---------------------------------------------------------------------------
+# OS / editors
+# ---------------------------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

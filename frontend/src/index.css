@@ -1,0 +1,76 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-serif: 'Source Serif 4 Variable', ui-serif, Georgia, serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+
+  /* Ink: deep navy used for text, primary actions and the sidebar */
+  --color-ink-950: #0b1033;
+  --color-ink-900: #121a4a;
+  --color-ink-800: #16205b;
+  --color-ink-700: #1f2c78;
+  --color-ink-600: #2d3c97;
+  --color-ink-500: #4353b5;
+  --color-ink-100: #e6e9f7;
+  --color-ink-50: #f2f4fb;
+
+  /* Paper: neutral page background */
+  --color-paper: #f6f7f9;
+
+  /* Evidence states */
+  --color-strong-50: #ecfdf3;
+  --color-strong-100: #d1fadf;
+  --color-strong-600: #12805c;
+  --color-strong-700: #0b6b4c;
+  --color-possible-50: #fff8eb;
+  --color-possible-100: #fdecc8;
+  --color-possible-600: #b25e09;
+  --color-possible-700: #93480b;
+  --color-weak-50: #fdf2f2;
+  --color-weak-100: #fbe1e1;
+  --color-weak-600: #b42318;
+  --color-weak-700: #912018;
+
+  /* Highlight used to mark quoted evidence */
+  --color-highlight: #fdf0c4;
+
+  --shadow-card: 0 1px 2px rgba(16, 24, 64, 0.04), 0 1px 1px rgba(16, 24, 64, 0.03);
+  --shadow-raised: 0 8px 24px -8px rgba(16, 24, 64, 0.16), 0 2px 6px rgba(16, 24, 64, 0.05);
+
+  --animate-fade-in: fade-in 0.25s ease-out both;
+  --animate-slide-in: slide-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-shimmer: shimmer 1.6s linear infinite;
+}
+
+@keyframes fade-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes slide-in {
+  from { transform: translateX(24px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes shimmer {
+  from { background-position: -400px 0; }
+  to { background-position: 400px 0; }
+}
+
+html, body, #root { height: 100%; }
+body {
+  @apply bg-paper font-sans text-slate-800 antialiased;
+  font-feature-settings: 'cv11', 'ss01';
+}
+
+.skeleton {
+  background: linear-gradient(90deg, #eceef3 0%, #f6f7fa 40%, #eceef3 80%);
+  background-size: 800px 100%;
+  @apply animate-shimmer rounded;
+}
+
+.quote-mark {
+  @apply bg-highlight/70 rounded-sm px-0.5 box-decoration-clone;
+}
+
+/* Thin, unobtrusive scrollbars */
+* { scrollbar-width: thin; scrollbar-color: #cdd2de transparent; }
